@@ -151,11 +151,8 @@ export default function Dashboard() {
   const getExpensesForFortnight = (fortnight: 'first' | 'second') => {
     return expenses.filter(e => {
       if (e.recurrence === 'bi-weekly') return true;
-      if (e.recurrence === 'monthly' || e.recurrence === 'unique') {
-        const expenseFortnight = e.paymentDate.getDate() <= 15 ? 'first' : 'second';
-        return expenseFortnight === fortnight;
-      }
-      return e.fortnight === fortnight;
+      const expenseFortnight = e.paymentDate.getDate() <= 15 ? 'first' : 'second';
+      return expenseFortnight === fortnight;
     });
   };
 
@@ -194,6 +191,12 @@ export default function Dashboard() {
         return acc;
     }, {} as Record<string, { expenses: Expense[]; total: number }>);
   }, [cards, expenses, planningFortnight]);
+
+  const puntoPagoDebitTransferAmount = useMemo(() => {
+    const puntoPagoCreditCard = cards.find(c => c.name === 'Punto Pago MC' && c.type === 'credit');
+    if (!puntoPagoCreditCard) return 0;
+    return (expensesByCard[puntoPagoCreditCard.id] || { total: 0 }).total;
+  }, [cards, expensesByCard]);
 
   const handleTransfer = () => {
     const fromAccount = cards.find(c => c.name === "Banco General");
@@ -350,13 +353,21 @@ export default function Dashboard() {
                     <CardTitle className="flex items-center gap-2"><Wallet /> Resumen Mensual</CardTitle>
                     <CardDescription>Tu balance general del mes.</CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-3 text-sm">
+                <CardContent className="space-y-2 text-sm">
                     <div className="flex justify-between"><span>Ingreso Total:</span> <span className="font-medium">{formatCurrency(monthlyIncome)}</span></div>
                     <div className="flex justify-between"><span>Gastos Totales:</span> <span className="font-medium text-destructive">{formatCurrency(totalMonthlyExpenses)}</span></div>
                     <hr/>
                     <div className="flex justify-between"><span>Sobrante 1ra Quincena:</span> <span className="font-medium text-primary">{formatCurrency(leftoverFirstFortnight)}</span></div>
                     <div className="flex justify-between"><span>Sobrante 2da Quincena:</span> <span className="font-medium text-primary">{formatCurrency(leftoverSecondFortnight)}</span></div>
                     <div className="flex justify-between font-bold text-base"><span>Sobrante Total:</span> <span className="text-primary">{formatCurrency(totalLeftover)}</span></div>
+                    <hr/>
+                    <div className="space-y-1 pt-1">
+                      <p className="font-semibold text-base flex justify-between items-center">
+                        <span>A transferir a Punto Pago ({planningFortnight === 'first' ? '1ra' : '2da'} Q.):</span>
+                        <span className="text-accent-foreground font-bold">{formatCurrency(puntoPagoDebitTransferAmount)}</span>
+                      </p>
+                      <p className="text-xs text-muted-foreground">Para cubrir los gastos de la quincena en la tarjeta de débito.</p>
+                    </div>
                 </CardContent>
             </UICard>
           </div>
@@ -386,7 +397,7 @@ export default function Dashboard() {
                   return (
                     <div key={card.id} className="flex items-center justify-between p-3 rounded-md border bg-card">
                       <div className="flex items-center gap-3">
-                        <Landmark className="h-6 w-6 text-muted-foreground" />
+                        {card.type === 'credit' ? <CreditCard className="h-6 w-6 text-muted-foreground" /> : <Landmark className="h-6 w-6 text-muted-foreground" />}
                         <div className="flex-1">
                           <p className="font-bold text-base">{card.name}</p>
                           <div className="text-sm text-muted-foreground">
@@ -478,7 +489,7 @@ export default function Dashboard() {
             <CardHeader>
               <div className="flex justify-between items-center">
                 <div>
-                    <CardTitle className="flex items-center gap-2"><Wallet /> Gastos de la Quincena</CardTitle>
+                    <CardTitle className="flex items-center gap-2"><ShoppingCart /> Gastos de la Quincena</CardTitle>
                     <RadioGroup
                         defaultValue="first"
                         value={planningFortnight}
@@ -497,7 +508,7 @@ export default function Dashboard() {
                 </div>
                 <div className="text-right">
                     <p className="text-sm text-muted-foreground">Total de Gastos ({planningFortnight === 'first' ? '1ra' : '2da'} Quincena)</p>
-                    <p className="font-bold text-lg">{formatCurrency(planningFortnight === 'first' ? totalExpensesFirstFortnight : totalExpensesSecondFortnight)}</p>
+                    <p className="font-bold text-lg text-destructive">{formatCurrency(planningFortnight === 'first' ? totalExpensesFirstFortnight : totalExpensesSecondFortnight)}</p>
                 </div>
               </div>
             </CardHeader>
@@ -577,6 +588,7 @@ export default function Dashboard() {
                               selected={field.value}
                               onSelect={field.onChange}
                               initialFocus
+                              disabled={(date) => date < new Date("1900-01-01")}
                             />
                           </PopoverContent>
                         </Popover>

@@ -39,6 +39,7 @@ import {
   HandCoins,
   HelpCircle,
   MessageSquareHeart,
+  Save,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -107,6 +108,8 @@ export default function Dashboard() {
   const [isLoading, setIsLoading] = useState(false);
   const [planningFortnight, setPlanningFortnight] = useState<'first' | 'second'>('first');
   const [transferAmount, setTransferAmount] = useState(0);
+  const [savingsBalance, setSavingsBalance] = useState(0);
+  const [amountToSendToSavings, setAmountToSendToSavings] = useState(0);
 
   const [isExtraExpenseLoading, setIsExtraExpenseLoading] = useState(false);
   const [extraExpenseRecommendation, setExtraExpenseRecommendation] = useState<RecommendExtraExpenseDateOutput | null>(null);
@@ -228,6 +231,26 @@ export default function Dashboard() {
     toast({ title: "Transferencia Exitosa", description: `${formatCurrency(transferAmount)} transferidos a Punto Pago.` });
     setTransferAmount(0);
   };
+  
+  const handleSendToSavings = () => {
+    if (amountToSendToSavings <= 0) {
+      toast({ variant: "destructive", title: "Error", description: "El monto a ahorrar debe ser mayor a cero." });
+      return;
+    }
+    if (totalLeftover < amountToSendToSavings) {
+      toast({ variant: "destructive", title: "Error", description: "El monto a ahorrar no puede ser mayor que el sobrante total." });
+      return;
+    }
+
+    setSavingsBalance(current => current + amountToSendToSavings);
+    
+    // This is a simplification. In a real app, you'd want to decide where this money is coming from.
+    // For now, we just update the savings balance and assume the user manages the real-world transfer.
+    // We could, for example, deduct it from Banco General's balance if that's where the leftover resides.
+    
+    toast({ title: "¡Ahorro Exitoso!", description: `${formatCurrency(amountToSendToSavings)} enviados a tu cuenta de ahorros.` });
+    setAmountToSendToSavings(0);
+  };
 
   const handleAnalysis = async () => {
     if (income <= 0) {
@@ -330,7 +353,7 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
-          <div className="grid md:grid-cols-2 gap-6">
+          <div className="grid md:grid-cols-3 gap-6">
             <UICard>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2"><DollarSign /> Ingreso Quincenal</CardTitle>
@@ -370,6 +393,44 @@ export default function Dashboard() {
                     </div>
                 </CardContent>
             </UICard>
+            <UICard>
+              <CardHeader>
+                  <CardTitle className="flex items-center gap-2"><PiggyBank /> Cuenta de Ahorros</CardTitle>
+                  <CardDescription>Tu fondo para metas y emergencias.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                  <div>
+                      <Label>Saldo Actual</Label>
+                      <div className="text-2xl font-bold text-primary">{formatCurrency(savingsBalance)}</div>
+                  </div>
+                   <div className="space-y-2">
+                      <Label htmlFor="savingsAmount">Monto Inicial</Label>
+                      <div className="flex items-center gap-2">
+                        <Input 
+                          id="savingsAmount"
+                          type="number" 
+                          placeholder="Monto actual"
+                          onChange={(e) => setSavingsBalance(Number(e.target.value))}
+                          // Only show placeholder if balance is 0 to allow editing
+                          value={savingsBalance > 0 ? savingsBalance : ""}
+                        />
+                      </div>
+                  </div>
+                  <div className="space-y-2">
+                      <Label htmlFor="sendToSavings">Enviar del Sobrante</Label>
+                      <div className="flex items-center gap-2">
+                        <Input 
+                          id="sendToSavings"
+                          type="number" 
+                          placeholder="Ej: 50.00"
+                          value={amountToSendToSavings > 0 ? amountToSendToSavings : ""} 
+                          onChange={(e) => setAmountToSendToSavings(Number(e.target.value))}
+                        />
+                        <Button onClick={handleSendToSavings} size="sm"><Save className="h-4 w-4 mr-1"/>Ahorrar</Button>
+                      </div>
+                  </div>
+              </CardContent>
+          </UICard>
           </div>
 
           <UICard>

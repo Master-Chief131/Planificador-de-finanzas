@@ -30,7 +30,8 @@ import {
   LoaderCircle,
   Info,
   CalendarDays,
-  MoreVertical
+  MoreVertical,
+  ArrowLeftRight,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -82,6 +83,7 @@ export default function Dashboard() {
   const [recommendations, setRecommendations] = useState<AnalyzeAndRecommendCardPaymentsOutput | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [planningFortnight, setPlanningFortnight] = useState<'first' | 'second'>('first');
+  const [transferAmount, setTransferAmount] = useState(0);
 
   const cardForm = useForm<z.infer<typeof cardSchema>>({
     resolver: zodResolver(cardSchema),
@@ -126,6 +128,38 @@ export default function Dashboard() {
         return acc;
     }, {} as Record<string, { expenses: Expense[]; total: number }>);
   }, [cards, filteredExpenses]);
+
+  const handleTransfer = () => {
+    const fromAccount = cards.find(c => c.name === "Banco General");
+    const toAccount = cards.find(c => c.name === "Punto Pago");
+
+    if (!fromAccount || !toAccount) {
+      toast({ variant: "destructive", title: "Error", description: "No se encontraron las cuentas para la transferencia." });
+      return;
+    }
+    if (transferAmount <= 0) {
+      toast({ variant: "destructive", title: "Error", description: "El monto a transferir debe ser mayor a cero." });
+      return;
+    }
+    if (fromAccount.balance < transferAmount) {
+      toast({ variant: "destructive", title: "Error", description: "Saldo insuficiente en Banco General." });
+      return;
+    }
+
+    setCards(cards.map(card => {
+      if (card.id === fromAccount.id) {
+        return { ...card, balance: card.balance - transferAmount };
+      }
+      if (card.id === toAccount.id) {
+        return { ...card, balance: card.balance + transferAmount };
+      }
+      return card;
+    }));
+
+    toast({ title: "Transferencia Exitosa", description: `${formatCurrency(transferAmount)} transferidos a Punto Pago.` });
+    setTransferAmount(0);
+    // Close popover would be nice here, but it's not straightforward with current setup.
+  };
 
   const handleAnalysis = async () => {
     const bancoGeneral = cards.find(c => c.name === "Banco General");
@@ -241,16 +275,40 @@ export default function Dashboard() {
                           </p>
                         </div>
                       </div>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon"><MoreVertical className="h-4 w-4" /></Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent>
-                          <DropdownMenuItem onClick={() => setCards(cards.filter(c => c.id !== card.id))} className="text-destructive">
-                            <Trash2 className="mr-2 h-4 w-4" /> Eliminar
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <div className="flex items-center gap-1">
+                        {card.name === "Banco General" && (
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <Button variant="outline" size="sm"><ArrowLeftRight className="h-4 w-4 mr-1"/>Transferir</Button>
+                            </PopoverTrigger>
+                            <PopoverContent className="w-auto">
+                              <div className="space-y-2">
+                                <Label htmlFor="transferAmount">Monto a transferir a Punto Pago</Label>
+                                <div className="flex items-center gap-2">
+                                  <Input 
+                                    id="transferAmount"
+                                    type="number" 
+                                    value={transferAmount > 0 ? transferAmount : ""} 
+                                    onChange={(e) => setTransferAmount(Number(e.target.value))}
+                                    placeholder="0.00"
+                                  />
+                                  <Button onClick={handleTransfer}>Enviar</Button>
+                                </div>
+                              </div>
+                            </PopoverContent>
+                          </Popover>
+                        )}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon"><MoreVertical className="h-4 w-4" /></Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent>
+                            <DropdownMenuItem onClick={() => setCards(cards.filter(c => c.id !== card.id))} className="text-destructive">
+                              <Trash2 className="mr-2 h-4 w-4" /> Eliminar
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
                     </div>
                   );
                 })}
@@ -448,5 +506,3 @@ export default function Dashboard() {
     </div>
   );
 }
-
-    

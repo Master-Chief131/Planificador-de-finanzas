@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -93,6 +93,17 @@ export default function Dashboard() {
     defaultValues: { category: "", amount: 0, paymentDate: "" , cardId: "", fortnight: 'first'},
   });
 
+  useEffect(() => {
+    const bancoGeneralCard = cards.find(c => c.name === 'Banco General');
+    if (bancoGeneralCard) {
+      setCards(currentCards =>
+        currentCards.map(c =>
+          c.id === bancoGeneralCard.id ? { ...c, balance: income } : c
+        )
+      );
+    }
+  }, [income]);
+
   const onAddCard = (values: z.infer<typeof cardSchema>) => {
     setCards([...cards, { ...values, id: crypto.randomUUID() }]);
     cardForm.reset();
@@ -132,9 +143,6 @@ export default function Dashboard() {
       return;
     }
     
-    // Asignar el ingreso a la cuenta de Banco General (o la principal de débito)
-    setCards(cards.map(c => c.id === bancoGeneral.id ? {...c, balance: income} : c));
-
     setIsLoading(true);
     setRecommendations(null);
     try {
@@ -440,3 +448,5 @@ export default function Dashboard() {
     </div>
   );
 }
+
+    

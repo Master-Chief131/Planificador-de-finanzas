@@ -128,14 +128,14 @@ export default function Dashboard() {
 
   useEffect(() => {
     const bancoGeneralCard = cards.find(c => c.name === 'Banco General');
-    if (bancoGeneralCard) {
+    if (bancoGeneralCard && bancoGeneralCard.balance !== income) {
       setCards(currentCards =>
         currentCards.map(c =>
           c.id === bancoGeneralCard.id ? { ...c, balance: income } : c
         )
       );
     }
-  }, [income]);
+  }, [income, cards]);
 
   const onAddCard = (values: z.infer<typeof cardSchema>) => {
     setCards([...cards, { ...values, id: crypto.randomUUID() }]);
@@ -252,7 +252,7 @@ export default function Dashboard() {
           limit: cc.limit!,
           dueDate: cc.dueDate!,
           balance: cc.balance + cardExpensesTotal
-        }
+        };
       });
       
       const expensesForAnalysis = getExpensesForFortnight(planningFortnight).map(({category, amount}) => ({category, amount}));
@@ -311,7 +311,7 @@ export default function Dashboard() {
   
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount);
-  }
+  };
 
   const cardType = cardForm.watch('type');
 
@@ -671,7 +671,7 @@ export default function Dashboard() {
                 <UICard className="bg-accent/20 border-accent">
                   <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                     <CardTitle className="text-lg font-bold text-accent-foreground flex items-center gap-2"><PiggyBank /> Disponible</CardTitle>
-                  </Header>
+                  </CardHeader>
                   <CardContent>
                     <div className="text-4xl font-bold text-accent-foreground">
                       {formatCurrency(recommendations.availableForSpending)}
@@ -749,3 +749,5 @@ export default function Dashboard() {
     </div>
   );
 }
+
+    

@@ -34,6 +34,8 @@ import {
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Label } from "@/components/ui/label";
 
 const cardSchema = z.object({
   name: z.string().min(1, "El nombre es requerido."),
@@ -57,6 +59,7 @@ const expenseSchema = z.object({
   amount: z.coerce.number().min(0.01, "El monto debe ser mayor a cero."),
   paymentDate: z.string().optional(),
   cardId: z.string().min(1, "Debes seleccionar una tarjeta."),
+  fortnight: z.enum(['first', 'second']),
 });
 
 const getCategoryIcon = (category: string) => {
@@ -78,6 +81,7 @@ export default function Dashboard() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [recommendations, setRecommendations] = useState<AnalyzeAndRecommendCardPaymentsOutput | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [planningFortnight, setPlanningFortnight] = useState<'first' | 'second'>('first');
 
   const cardForm = useForm<z.infer<typeof cardSchema>>({
     resolver: zodResolver(cardSchema),
@@ -86,7 +90,7 @@ export default function Dashboard() {
 
   const expenseForm = useForm<z.infer<typeof expenseSchema>>({
     resolver: zodResolver(expenseSchema),
-    defaultValues: { category: "", amount: 0, paymentDate: "" , cardId: "" },
+    defaultValues: { category: "", amount: 0, paymentDate: "" , cardId: "", fortnight: 'first'},
   });
 
   const onAddCard = (values: z.infer<typeof cardSchema>) => {
@@ -99,16 +103,18 @@ export default function Dashboard() {
     expenseForm.reset();
   };
   
-  const totalExpenses = useMemo(() => expenses.reduce((total, exp) => total + exp.amount, 0), [expenses]);
+  const filteredExpenses = useMemo(() => expenses.filter(e => e.fortnight === planningFortnight), [expenses, planningFortnight]);
+  
+  const totalExpenses = useMemo(() => filteredExpenses.reduce((total, exp) => total + exp.amount, 0), [filteredExpenses]);
 
   const expensesByCard = useMemo(() => {
     return cards.reduce((acc, card) => {
-        const cardExpenses = expenses.filter(e => e.cardId === card.id);
+        const cardExpenses = filteredExpenses.filter(e => e.cardId === card.id);
         const total = cardExpenses.reduce((sum, exp) => sum + exp.amount, 0);
         acc[card.id] = { expenses: cardExpenses, total };
         return acc;
     }, {} as Record<string, { expenses: Expense[]; total: number }>);
-  }, [cards, expenses]);
+  }, [cards, filteredExpenses]);
 
   const handleAnalysis = async () => {
     const bancoGeneral = cards.find(c => c.name === "Banco General");
@@ -177,7 +183,7 @@ export default function Dashboard() {
           <UICard>
             <CardHeader>
               <CardTitle className="flex items-center gap-2"><DollarSign /> Ingreso Quincenal</CardTitle>
-              <CardDescription>Este monto se depositará en tu cuenta de Banco General (Débito).</CardDescription>
+              <CardDescription>Este monto se depositará en tu cuenta de Banco General (Débito) al inicio de la quincena.</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex items-center gap-2">
@@ -274,16 +280,32 @@ export default function Dashboard() {
           <UICard>
             <CardHeader>
               <div className="flex justify-between items-center">
-                <CardTitle className="flex items-center gap-2"><Wallet /> Gastos Mensuales</CardTitle>
+                <div>
+                    <CardTitle className="flex items-center gap-2"><Wallet /> Gastos Quincenales</CardTitle>
+                    <RadioGroup
+                        defaultValue="first"
+                        onValueChange={(value: 'first' | 'second') => setPlanningFortnight(value)}
+                        className="flex items-center gap-4 mt-2"
+                    >
+                        <div className="flex items-center space-x-2">
+                        <RadioGroupItem value="first" id="q1" />
+                        <Label htmlFor="q1">Primera Quincena</Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                        <RadioGroupItem value="second" id="q2" />
+                        <Label htmlFor="q2">Segunda Quincena</Label>
+                        </div>
+                    </RadioGroup>
+                </div>
                 <div className="text-right">
-                    <p className="text-sm text-muted-foreground">Total de Gastos</p>
+                    <p className="text-sm text-muted-foreground">Total de Gastos (Quincena)</p>
                     <p className="font-bold text-lg">{formatCurrency(totalExpenses)}</p>
                 </div>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
                <div className="space-y-2">
-                {expenses.map((expense) => (
+                {filteredExpenses.map((expense) => (
                   <div key={expense.id} className="flex items-center justify-between p-2 rounded-md border">
                     <div className="flex items-center gap-3">
                        {getCategoryIcon(expense.category)}
@@ -306,7 +328,7 @@ export default function Dashboard() {
                 ))}
               </div>
               <Form {...expenseForm}>
-                <form onSubmit={expenseForm.handleSubmit(onAddExpense)} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 items-start pt-4 border-t">
+                <form onSubmit={expenseForm.handleSubmit(onAddExpense)} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2 items-start pt-4 border-t">
                   <FormField control={expenseForm.control} name="category" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Categoría" {...field} /></FormControl><FormMessage /></FormItem> )} />
                   <FormField control={expenseForm.control} name="amount" render={({ field }) => ( <FormItem><FormControl><Input type="number" placeholder="Monto" {...field} /></FormControl><FormMessage /></FormItem> )} />
                   <FormField control={expenseForm.control} name="cardId" render={({ field }) => ( 
@@ -324,6 +346,26 @@ export default function Dashboard() {
                         <FormMessage />
                     </FormItem> 
                   )} />
+                  <FormField
+                    control={expenseForm.control}
+                    name="fortnight"
+                    render={({ field }) => (
+                      <FormItem>
+                        <Select onValueChange={field.onChange} defaultValue={field.value}>
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Quincena" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="first">Primera</SelectItem>
+                            <SelectItem value="second">Segunda</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
                   <Button type="submit" className="w-full"><Plus className="mr-2 h-4 w-4" /> Añadir Gasto</Button>
                 </form>
               </Form>
@@ -339,7 +381,7 @@ export default function Dashboard() {
           <UICard>
             <CardHeader>
               <CardTitle>Recomendaciones de Pago</CardTitle>
-              <CardDescription>Análisis IA para optimizar tus pagos.</CardDescription>
+              <CardDescription>Análisis IA para optimizar tus pagos de la quincena.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               {isLoading && (
@@ -388,7 +430,7 @@ export default function Dashboard() {
               )}
                {!isLoading && !recommendations && (
                 <div className="text-center text-muted-foreground py-10">
-                  <p>Haz clic en "Generar Plan" para ver tus recomendaciones personalizadas.</p>
+                  <p>Haz clic en "Generar Plan" para ver tus recomendaciones personalizadas para esta quincena.</p>
                 </div>
               )}
             </CardContent>

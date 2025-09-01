@@ -15,4 +15,5 @@ export interface Expense {
   amount: number;
   paymentDate?: string; // Optional, for subscriptions
   cardId: string;
+  fortnight: 'first' | 'second';
 }

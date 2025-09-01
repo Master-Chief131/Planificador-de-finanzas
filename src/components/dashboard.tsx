@@ -71,7 +71,7 @@ const expenseSchema = z.object({
     required_error: "La fecha de pago es requerida.",
   }),
   cardId: z.string().min(1, "Debes seleccionar una tarjeta."),
-  fortnight: z.enum(['first', 'second']),
+  recurrence: z.enum(['unique', 'bi-weekly', 'monthly']),
 });
 
 const getCategoryIcon = (category: string) => {
@@ -106,7 +106,7 @@ export default function Dashboard() {
 
   const expenseForm = useForm<z.infer<typeof expenseSchema>>({
     resolver: zodResolver(expenseSchema),
-    defaultValues: { category: "", description: "", amount: 0, cardId: "", fortnight: 'first'},
+    defaultValues: { category: "", description: "", amount: 0, cardId: "", recurrence: 'unique' },
   });
 
   useEffect(() => {
@@ -126,15 +126,36 @@ export default function Dashboard() {
   };
 
   const onAddExpense = (values: z.infer<typeof expenseSchema>) => {
-    setExpenses([...expenses, { ...values, id: crypto.randomUUID() }]);
+    const fortnight = values.paymentDate.getDate() <= 15 ? 'first' : 'second';
+    setExpenses([...expenses, { ...values, id: crypto.randomUUID(), fortnight }]);
     expenseForm.reset();
   };
+
+  const getExpensesForFortnight = (fortnight: 'first' | 'second') => {
+    return expenses.filter(e => {
+      if (e.recurrence === 'bi-weekly') return true;
+      return e.fortnight === fortnight;
+    });
+  };
+
+  const filteredExpenses = useMemo(() => getExpensesForFortnight(planningFortnight), [expenses, planningFortnight]);
   
-  const filteredExpenses = useMemo(() => expenses.filter(e => e.fortnight === planningFortnight), [expenses, planningFortnight]);
-  
-  const totalExpensesFirstFortnight = useMemo(() => expenses.filter(e => e.fortnight === 'first').reduce((total, exp) => total + exp.amount, 0), [expenses]);
-  const totalExpensesSecondFortnight = useMemo(() => expenses.filter(e => e.fortnight === 'second').reduce((total, exp) => total + exp.amount, 0), [expenses]);
-  const totalMonthlyExpenses = totalExpensesFirstFortnight + totalExpensesSecondFortnight;
+  const totalExpensesFirstFortnight = useMemo(() => getExpensesForFortnight('first').reduce((total, exp) => total + exp.amount, 0), [expenses]);
+  const totalExpensesSecondFortnight = useMemo(() => getExpensesForFortnight('second').reduce((total, exp) => total + exp.amount, 0), [expenses]);
+  const totalMonthlyExpenses = useMemo(() => {
+    const uniqueExpenses = new Set<string>();
+    return expenses.reduce((total, exp) => {
+      if (exp.recurrence === 'bi-weekly' && !uniqueExpenses.has(exp.id + '_bw')) {
+        uniqueExpenses.add(exp.id + '_bw');
+        return total + exp.amount * 2;
+      }
+      if (!uniqueExpenses.has(exp.id)) {
+        uniqueExpenses.add(exp.id);
+        return total + exp.amount;
+      }
+      return total;
+    }, 0);
+  }, [expenses]);
   
   const monthlyIncome = income * 2;
   const leftoverFirstFortnight = income - totalExpensesFirstFortnight;
@@ -142,7 +163,7 @@ export default function Dashboard() {
   const totalLeftover = monthlyIncome - totalMonthlyExpenses;
 
   const expensesByCard = useMemo(() => {
-    const expensesToConsider = expenses.filter(e => e.fortnight === planningFortnight);
+    const expensesToConsider = getExpensesForFortnight(planningFortnight);
     return cards.reduce((acc, card) => {
         const cardExpenses = expensesToConsider.filter(e => e.cardId === card.id);
         const total = cardExpenses.reduce((sum, exp) => sum + exp.amount, 0);
@@ -180,7 +201,6 @@ export default function Dashboard() {
 
     toast({ title: "Transferencia Exitosa", description: `${formatCurrency(transferAmount)} transferidos a Punto Pago.` });
     setTransferAmount(0);
-    // Close popover would be nice here, but it's not straightforward with current setup.
   };
 
   const handleAnalysis = async () => {
@@ -197,15 +217,21 @@ export default function Dashboard() {
     setRecommendations(null);
     try {
       const creditCardsForAnalysis = cards.filter(c => c.type === 'credit').map(cc => {
-        // We calculate balance for credit cards based on ALL expenses, not just the fortnight's
-        const cardExpensesTotal = expenses.filter(e => e.cardId === cc.id).reduce((sum, exp) => sum + exp.amount, 0);
+        const cardExpensesTotal = expenses.filter(e => {
+            if (e.cardId !== cc.id) return false;
+            if (e.recurrence === 'bi-weekly') return true;
+            return true; 
+        }).reduce((sum, exp) => {
+            if (exp.recurrence === 'bi-weekly') return sum + exp.amount * 2;
+            return sum + exp.amount;
+        }, 0);
         return {
           ...cc,
           balance: cc.balance + cardExpensesTotal
         }
       });
       
-      const expensesForAnalysis = filteredExpenses.map(({category, amount}) => ({category, amount}));
+      const expensesForAnalysis = getExpensesForFortnight(planningFortnight).map(({category, amount}) => ({category, amount}));
 
       const result = await analyzeAndRecommendCardPayments({ income, cards: creditCardsForAnalysis, expenses: expensesForAnalysis });
       setRecommendations(result);
@@ -280,16 +306,20 @@ export default function Dashboard() {
             <CardContent className="space-y-4">
               <div className="space-y-2">
                 {cards.map((card) => {
-                  const cardData = expensesByCard[card.id] || { total: 0 };
-                  const initialBalance = card.type === 'debit' ? (card.name === 'Banco General' ? income : card.balance) : card.balance;
+                  const cardExpensesForFortnight = (expensesByCard[card.id] || { total: 0 }).total;
                   
-                  // For debit cards, we subtract expenses from the balance. For Banco General, we start from the income for the current fortnight.
-                  // For other debit cards, we use their own balance.
-                  const balanceAfterTransfers = card.balance;
-
-                  const finalBalance = card.type === 'debit' 
-                    ? balanceAfterTransfers - cardData.total 
-                    : initialBalance + expenses.filter(e => e.cardId === card.id).reduce((sum, exp) => sum + exp.amount, 0);
+                  let finalBalance: number;
+                  if (card.type === 'debit') {
+                    finalBalance = card.balance - cardExpensesForFortnight;
+                  } else {
+                    const totalCardExpenses = expenses
+                      .filter(e => e.cardId === card.id)
+                      .reduce((sum, exp) => {
+                        if (exp.recurrence === 'bi-weekly') return sum + exp.amount * 2;
+                        return sum + exp.amount;
+                      }, 0);
+                    finalBalance = card.balance + totalCardExpenses;
+                  }
 
                   return (
                     <div key={card.id} className="flex items-center justify-between p-3 rounded-md border bg-card">
@@ -304,7 +334,7 @@ export default function Dashboard() {
                                 <span>Saldo Actual: {formatCurrency(card.balance)}</span>
                             )}
                             <span className="mx-2">|</span>
-                            <span>Gastos (Quincena): <span className="font-medium text-destructive">{formatCurrency(cardData.total)}</span></span>
+                            <span>Gastos (Quincena): <span className="font-medium text-destructive">{formatCurrency(cardExpensesForFortnight)}</span></span>
                           </div>
                            <p className="font-semibold text-md mt-1">
                             {card.type === 'credit' ? 'Nuevo Saldo (Total): ' : 'Queda (Quincena): '}
@@ -421,6 +451,9 @@ export default function Dashboard() {
                             <span className="ml-2 inline-flex items-center gap-1 text-xs">
                                 <CalendarDays className="h-3 w-3" /> {format(expense.paymentDate, "dd/MM/yyyy")}
                             </span>
+                             <span className="ml-2 text-xs font-semibold">
+                                ({expense.recurrence === 'bi-weekly' ? 'Quincenal' : 'Mensual/Único'})
+                            </span>
                         </p>
                       </div>
                     </div>
@@ -505,18 +538,19 @@ export default function Dashboard() {
                   )} />
                    <FormField
                     control={expenseForm.control}
-                    name="fortnight"
+                    name="recurrence"
                     render={({ field }) => (
                       <FormItem>
                         <Select onValueChange={field.onChange} defaultValue={field.value}>
                           <FormControl>
                             <SelectTrigger>
-                              <SelectValue placeholder="Quincena" />
+                              <SelectValue placeholder="Recurrencia" />
                             </SelectTrigger>
                           </FormControl>
                           <SelectContent>
-                            <SelectItem value="first">Primera</SelectItem>
-                            <SelectItem value="second">Segunda</SelectItem>
+                            <SelectItem value="unique">Única Vez</SelectItem>
+                            <SelectItem value="bi-weekly">Quincenal</SelectItem>
+                            <SelectItem value="monthly">Mensual</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -597,5 +631,3 @@ export default function Dashboard() {
     </div>
   );
 }
-
-    

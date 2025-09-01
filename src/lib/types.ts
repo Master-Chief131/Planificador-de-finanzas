@@ -17,6 +17,5 @@ export interface Expense {
   paymentDate: Date;
   cardId: string;
   fortnight: 'first' | 'second';
+  recurrence: 'unique' | 'bi-weekly' | 'monthly';
 }
-
-    

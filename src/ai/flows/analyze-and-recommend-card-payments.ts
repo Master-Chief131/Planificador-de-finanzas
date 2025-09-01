@@ -25,7 +25,7 @@ const AnalyzeAndRecommendCardPaymentsInputSchema = z.object({
       category: z.string().describe('The category of the expense (e.g., Suscripción, Supermercado, Transporte, Celular, Wifi, Préstamo).'),
       amount: z.number().describe('The amount spent in that category.'),
     })
-  ).describe("An array of the user's expenses for the current fortnight in various categories."),
+  ).describe("An array of the user's expenses for the current fortnight in various categories. Some expenses can be bi-weekly and should be considered for payment distribution."),
 });
 export type AnalyzeAndRecommendCardPaymentsInput = z.infer<typeof AnalyzeAndRecommendCardPaymentsInputSchema>;
 
@@ -51,7 +51,7 @@ const prompt = ai.definePrompt({
   output: {schema: AnalyzeAndRecommendCardPaymentsOutputSchema},
   prompt: `You are a personal finance advisor from Panama. Analyze the user's credit cards, their expenses for the fortnight, and their bi-weekly income. Provide a recommendation on how much money to transfer to each credit card to optimize payments and avoid interest. Your recommendations must be in Spanish.
 
-  The main goal is to cover the current balance of credit cards, considering the new expenses of the fortnight. Prioritize cards that are closer to their limit or have a higher balance.
+  The main goal is to cover the current balance of credit cards, considering the new expenses of the fortnight. Prioritize cards that are closer to their limit or have a higher balance. Some expenses are marked as 'bi-weekly' and their cost should be considered in planning even if paid in a different fortnight.
 
   User's financial data:
   - Bi-weekly Income: {{income}}
@@ -87,3 +87,4 @@ const analyzeAndRecommendCardPaymentsFlow = ai.defineFlow(
     return output!;
   }
 );
+

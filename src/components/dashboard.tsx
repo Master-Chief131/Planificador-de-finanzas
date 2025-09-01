@@ -1,15 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { analyzeAndRecommendCardPayments, AnalyzeAndRecommendCardPaymentsOutput } from "@/ai/flows/analyze-and-recommend-card-payments";
-import type { Card, Expense } from "@/lib/types";
+import type { Card, Expense, CardType } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card as UICard, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Logo } from "@/components/icons";
@@ -27,20 +28,32 @@ import {
   Repeat,
   Car,
   LoaderCircle,
-  Info
+  Info,
+  CalendarDays
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 const cardSchema = z.object({
   name: z.string().min(1, "El nombre es requerido."),
-  limit: z.coerce.number().min(0, "El límite debe ser un número positivo."),
-  dueDate: z.string().min(1, "La fecha de corte es requerida.").regex(/^(0[1-9]|1[0-2])\/\d{2}$/, "Formato debe ser MM/AA"),
+  type: z.enum(['credit', 'debit']),
+  limit: z.coerce.number().optional(),
+  dueDate: z.string().optional(),
   balance: z.coerce.number().min(0, "El saldo debe ser un número positivo."),
+}).refine(data => {
+    if (data.type === 'credit') {
+        return data.limit !== undefined && data.limit > 0 && data.dueDate && /^(0[1-9]|1[0-2])\/\d{2}$/.test(data.dueDate);
+    }
+    return true;
+}, {
+    message: "Para tarjetas de crédito, el límite y la fecha de corte (MM/AA) son requeridos.",
+    path: ['limit']
 });
+
 
 const expenseSchema = z.object({
   category: z.string().min(1, "La categoría es requerida."),
   amount: z.coerce.number().min(0.01, "El monto debe ser mayor a cero."),
+  paymentDate: z.string().optional(),
 });
 
 const getCategoryIcon = (category: string) => {
@@ -55,12 +68,12 @@ export default function Dashboard() {
   const { toast } = useToast();
   const [income, setIncome] = useState(0);
   const [cards, setCards] = useState<Card[]>([
-    { id: crypto.randomUUID(), name: "Banco General", limit: 5000, dueDate: "05/28", balance: 1250 },
-    { id: crypto.randomUUID(), name: "Punto Pago", limit: 2000, dueDate: "15/28", balance: 300 },
-    { id: crypto.randomUUID(), name: "Crédito", limit: 8000, dueDate: "25/28", balance: 4500 },
+    { id: crypto.randomUUID(), name: "Banco General (Débito)", type: 'debit', balance: 0 },
+    { id: crypto.randomUUID(), name: "Punto Pago (Débito)", type: 'debit', balance: 0 },
+    { id: crypto.randomUUID(), name: "Punto Pago (Crédito)", type: 'credit', limit: 2000, dueDate: "25/28", balance: 0 },
   ]);
   const [expenses, setExpenses] = useState<Expense[]>([
-    { id: crypto.randomUUID(), category: "Suscripciones", amount: 50 },
+    { id: crypto.randomUUID(), category: "Suscripciones", amount: 50, paymentDate: "10/06" },
     { id: crypto.randomUUID(), category: "Supermercado", amount: 400 },
     { id: crypto.randomUUID(), category: "Transporte", amount: 150 },
   ]);
@@ -69,12 +82,12 @@ export default function Dashboard() {
 
   const cardForm = useForm<z.infer<typeof cardSchema>>({
     resolver: zodResolver(cardSchema),
-    defaultValues: { name: "", limit: 0, dueDate: "", balance: 0 },
+    defaultValues: { name: "", type: "credit", limit: 0, dueDate: "", balance: 0 },
   });
 
   const expenseForm = useForm<z.infer<typeof expenseSchema>>({
     resolver: zodResolver(expenseSchema),
-    defaultValues: { category: "", amount: 0 },
+    defaultValues: { category: "", amount: 0, paymentDate: "" },
   });
 
   const onAddCard = (values: z.infer<typeof cardSchema>) => {
@@ -86,8 +99,17 @@ export default function Dashboard() {
     setExpenses([...expenses, { ...values, id: crypto.randomUUID() }]);
     expenseForm.reset();
   };
+  
+  const totalExpenses = useMemo(() => expenses.reduce((total, exp) => total + exp.amount, 0), [expenses]);
+
 
   const handleAnalysis = async () => {
+    const bancoGeneral = cards.find(c => c.name === "Banco General (Débito)");
+    if (!bancoGeneral) {
+        toast({ variant: "destructive", title: "Error", description: "No se encuentra la tarjeta de débito 'Banco General'." });
+        return;
+    }
+
     if (income <= 0) {
       toast({
         variant: "destructive",
@@ -96,10 +118,14 @@ export default function Dashboard() {
       });
       return;
     }
+    
+    bancoGeneral.balance = income;
+
     setIsLoading(true);
     setRecommendations(null);
     try {
-      const result = await analyzeAndRecommendCardPayments({ income, cards, expenses });
+      const creditCards = cards.filter(c => c.type === 'credit');
+      const result = await analyzeAndRecommendCardPayments({ income, cards: creditCards, expenses });
       setRecommendations(result);
     } catch (error) {
       console.error(error);
@@ -117,6 +143,8 @@ export default function Dashboard() {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount);
   }
 
+  const cardType = cardForm.watch('type');
+
   return (
     <div className="container mx-auto p-4 md:p-8 bg-background font-body">
       <header className="flex items-center gap-4 mb-8">
@@ -132,6 +160,7 @@ export default function Dashboard() {
           <UICard>
             <CardHeader>
               <CardTitle className="flex items-center gap-2"><DollarSign /> Ingreso Quincenal</CardTitle>
+              <CardDescription>Este monto se depositará en tu cuenta de Banco General (Débito).</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex items-center gap-2">
@@ -148,7 +177,7 @@ export default function Dashboard() {
 
           <UICard>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2"><CreditCard /> Tarjetas de Crédito</CardTitle>
+              <CardTitle className="flex items-center gap-2"><CreditCard /> Cuentas y Tarjetas</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
@@ -158,7 +187,11 @@ export default function Dashboard() {
                       <Landmark className="h-5 w-5 text-muted-foreground" />
                       <div>
                         <p className="font-medium">{card.name}</p>
-                        <p className="text-sm text-muted-foreground">Saldo: {formatCurrency(card.balance)} / Límite: {formatCurrency(card.limit)}</p>
+                        {card.type === 'credit' ? (
+                            <p className="text-sm text-muted-foreground">Saldo: {formatCurrency(card.balance)} / Límite: {formatCurrency(card.limit ?? 0)}</p>
+                        ) : (
+                            <p className="text-sm text-muted-foreground">Saldo: {formatCurrency(card.balance)}</p>
+                        )}
                       </div>
                     </div>
                     <Button variant="ghost" size="icon" onClick={() => setCards(cards.filter(c => c.id !== card.id))}>
@@ -170,10 +203,28 @@ export default function Dashboard() {
               <Form {...cardForm}>
                 <form onSubmit={cardForm.handleSubmit(onAddCard)} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2 items-start">
                   <FormField control={cardForm.control} name="name" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Nombre" {...field} /></FormControl><FormMessage /></FormItem> )} />
-                  <FormField control={cardForm.control} name="limit" render={({ field }) => ( <FormItem><FormControl><Input type="number" placeholder="Límite" {...field} /></FormControl><FormMessage /></FormItem> )} />
-                  <FormField control={cardForm.control} name="dueDate" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Corte MM/AA" {...field} /></FormControl><FormMessage /></FormItem> )} />
+                  <FormField control={cardForm.control} name="type" render={({ field }) => ( 
+                    <FormItem>
+                        <Select onValueChange={field.onChange} defaultValue={field.value}>
+                            <FormControl>
+                                <SelectTrigger><SelectValue placeholder="Tipo" /></SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                                <SelectItem value="credit">Crédito</SelectItem>
+                                <SelectItem value="debit">Débito</SelectItem>
+                            </SelectContent>
+                        </Select>
+                        <FormMessage />
+                    </FormItem> 
+                  )} />
+                   {cardType === 'credit' && (
+                    <>
+                        <FormField control={cardForm.control} name="limit" render={({ field }) => ( <FormItem><FormControl><Input type="number" placeholder="Límite" {...field} /></FormControl><FormMessage /></FormItem> )} />
+                        <FormField control={cardForm.control} name="dueDate" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Corte MM/AA" {...field} /></FormControl><FormMessage /></FormItem> )} />
+                    </>
+                   )}
                   <FormField control={cardForm.control} name="balance" render={({ field }) => ( <FormItem><FormControl><Input type="number" placeholder="Saldo" {...field} /></FormControl><FormMessage /></FormItem> )} />
-                  <Button type="submit" className="w-full"><Plus className="mr-2 h-4 w-4" /> Añadir</Button>
+                  <Button type="submit" className="w-full sm:col-span-2 md:col-span-1"><Plus className="mr-2 h-4 w-4" /> Añadir</Button>
                 </form>
               </Form>
             </CardContent>
@@ -181,7 +232,13 @@ export default function Dashboard() {
 
           <UICard>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2"><Wallet /> Gastos Mensuales</CardTitle>
+              <div className="flex justify-between items-center">
+                <CardTitle className="flex items-center gap-2"><Wallet /> Gastos Mensuales</CardTitle>
+                <div className="text-right">
+                    <p className="text-sm text-muted-foreground">Total de Gastos</p>
+                    <p className="font-bold text-lg">{formatCurrency(totalExpenses)}</p>
+                </div>
+              </div>
             </CardHeader>
             <CardContent className="space-y-4">
                <div className="space-y-2">
@@ -191,7 +248,14 @@ export default function Dashboard() {
                        {getCategoryIcon(expense.category)}
                       <div>
                         <p className="font-medium">{expense.category}</p>
-                        <p className="text-sm text-muted-foreground">{formatCurrency(expense.amount)}</p>
+                        <p className="text-sm text-muted-foreground">
+                            {formatCurrency(expense.amount)}
+                            {expense.paymentDate && (
+                                <span className="ml-2 inline-flex items-center gap-1 text-xs">
+                                    <CalendarDays className="h-3 w-3" /> {expense.paymentDate}
+                                </span>
+                            )}
+                        </p>
                       </div>
                     </div>
                     <Button variant="ghost" size="icon" onClick={() => setExpenses(expenses.filter(e => e.id !== expense.id))}>
@@ -201,10 +265,11 @@ export default function Dashboard() {
                 ))}
               </div>
               <Form {...expenseForm}>
-                <form onSubmit={expenseForm.handleSubmit(onAddExpense)} className="flex items-start gap-2">
-                  <FormField control={expenseForm.control} name="category" render={({ field }) => ( <FormItem className="flex-grow"><FormControl><Input placeholder="Categoría" {...field} /></FormControl><FormMessage /></FormItem> )} />
-                  <FormField control={expenseForm.control} name="amount" render={({ field }) => ( <FormItem className="w-32"><FormControl><Input type="number" placeholder="Monto" {...field} /></FormControl><FormMessage /></FormItem> )} />
-                  <Button type="submit"><Plus className="mr-2 h-4 w-4" /> Añadir</Button>
+                <form onSubmit={expenseForm.handleSubmit(onAddExpense)} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-start">
+                  <FormField control={expenseForm.control} name="category" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Categoría" {...field} /></FormControl><FormMessage /></FormItem> )} />
+                  <FormField control={expenseForm.control} name="amount" render={({ field }) => ( <FormItem><FormControl><Input type="number" placeholder="Monto" {...field} /></FormControl><FormMessage /></FormItem> )} />
+                  <FormField control={expenseForm.control} name="paymentDate" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Fecha Pago (DD/MM)" {...field} /></FormControl><FormMessage /></FormItem> )} />
+                  <Button type="submit" className="sm:col-span-3"><Plus className="mr-2 h-4 w-4" /> Añadir Gasto</Button>
                 </form>
               </Form>
             </CardContent>

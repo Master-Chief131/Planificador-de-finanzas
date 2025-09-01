@@ -10,8 +10,9 @@ export interface Card {
 }
 
 export interface Expense {
-  id: string;
+  id:string;
   category: string;
   amount: number;
   paymentDate?: string; // Optional, for subscriptions
+  cardId: string;
 }

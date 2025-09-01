@@ -29,9 +29,11 @@ import {
   Car,
   LoaderCircle,
   Info,
-  CalendarDays
+  CalendarDays,
+  MoreVertical
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
 const cardSchema = z.object({
   name: z.string().min(1, "El nombre es requerido."),
@@ -54,6 +56,7 @@ const expenseSchema = z.object({
   category: z.string().min(1, "La categoría es requerida."),
   amount: z.coerce.number().min(0.01, "El monto debe ser mayor a cero."),
   paymentDate: z.string().optional(),
+  cardId: z.string().min(1, "Debes seleccionar una tarjeta."),
 });
 
 const getCategoryIcon = (category: string) => {
@@ -68,15 +71,11 @@ export default function Dashboard() {
   const { toast } = useToast();
   const [income, setIncome] = useState(0);
   const [cards, setCards] = useState<Card[]>([
-    { id: crypto.randomUUID(), name: "Banco General (Débito)", type: 'debit', balance: 0 },
-    { id: crypto.randomUUID(), name: "Punto Pago (Débito)", type: 'debit', balance: 0 },
-    { id: crypto.randomUUID(), name: "Punto Pago (Crédito)", type: 'credit', limit: 2000, dueDate: "25/28", balance: 0 },
+    { id: crypto.randomUUID(), name: "Banco General", type: 'debit', balance: 0 },
+    { id: crypto.randomUUID(), name: "Punto Pago", type: 'debit', balance: 0 },
+    { id: crypto.randomUUID(), name: "Punto Pago MC", type: 'credit', limit: 2000, dueDate: "25/28", balance: 0 },
   ]);
-  const [expenses, setExpenses] = useState<Expense[]>([
-    { id: crypto.randomUUID(), category: "Suscripciones", amount: 50, paymentDate: "10/06" },
-    { id: crypto.randomUUID(), category: "Supermercado", amount: 400 },
-    { id: crypto.randomUUID(), category: "Transporte", amount: 150 },
-  ]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
   const [recommendations, setRecommendations] = useState<AnalyzeAndRecommendCardPaymentsOutput | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -87,7 +86,7 @@ export default function Dashboard() {
 
   const expenseForm = useForm<z.infer<typeof expenseSchema>>({
     resolver: zodResolver(expenseSchema),
-    defaultValues: { category: "", amount: 0, paymentDate: "" },
+    defaultValues: { category: "", amount: 0, paymentDate: "" , cardId: "" },
   });
 
   const onAddCard = (values: z.infer<typeof cardSchema>) => {
@@ -102,9 +101,17 @@ export default function Dashboard() {
   
   const totalExpenses = useMemo(() => expenses.reduce((total, exp) => total + exp.amount, 0), [expenses]);
 
+  const expensesByCard = useMemo(() => {
+    return cards.reduce((acc, card) => {
+        const cardExpenses = expenses.filter(e => e.cardId === card.id);
+        const total = cardExpenses.reduce((sum, exp) => sum + exp.amount, 0);
+        acc[card.id] = { expenses: cardExpenses, total };
+        return acc;
+    }, {} as Record<string, { expenses: Expense[]; total: number }>);
+  }, [cards, expenses]);
 
   const handleAnalysis = async () => {
-    const bancoGeneral = cards.find(c => c.name === "Banco General (Débito)");
+    const bancoGeneral = cards.find(c => c.name === "Banco General");
     if (!bancoGeneral) {
         toast({ variant: "destructive", title: "Error", description: "No se encuentra la tarjeta de débito 'Banco General'." });
         return;
@@ -119,13 +126,23 @@ export default function Dashboard() {
       return;
     }
     
-    bancoGeneral.balance = income;
+    // Asignar el ingreso a la cuenta de Banco General (o la principal de débito)
+    setCards(cards.map(c => c.id === bancoGeneral.id ? {...c, balance: income} : c));
 
     setIsLoading(true);
     setRecommendations(null);
     try {
-      const creditCards = cards.filter(c => c.type === 'credit');
-      const result = await analyzeAndRecommendCardPayments({ income, cards: creditCards, expenses });
+      const creditCardsForAnalysis = cards.filter(c => c.type === 'credit').map(cc => {
+        const cardExpensesTotal = expensesByCard[cc.id]?.total ?? 0;
+        return {
+          ...cc,
+          balance: cc.balance + cardExpensesTotal
+        }
+      });
+      
+      const allExpensesForAnalysis = cards.flatMap(card => expensesByCard[card.id]?.expenses ?? []).map(({category, amount}) => ({category, amount}));
+
+      const result = await analyzeAndRecommendCardPayments({ income, cards: creditCardsForAnalysis, expenses: allExpensesForAnalysis });
       setRecommendations(result);
     } catch (error) {
       console.error(error);
@@ -164,13 +181,13 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent>
               <div className="flex items-center gap-2">
-                <Input
-                  type="number"
-                  placeholder="Ej: 1500"
-                  value={income > 0 ? income : ""}
-                  onChange={(e) => setIncome(Number(e.target.value))}
-                  className="text-lg"
-                />
+                 <Input
+                    type="number"
+                    placeholder="Ej: 250"
+                    value={income > 0 ? income : ""}
+                    onChange={(e) => setIncome(Number(e.target.value))}
+                    className="text-lg"
+                 />
               </div>
             </CardContent>
           </UICard>
@@ -181,27 +198,51 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
-                {cards.map((card) => (
-                  <div key={card.id} className="flex items-center justify-between p-2 rounded-md border">
-                    <div className="flex items-center gap-3">
-                      <Landmark className="h-5 w-5 text-muted-foreground" />
-                      <div>
-                        <p className="font-medium">{card.name}</p>
-                        {card.type === 'credit' ? (
-                            <p className="text-sm text-muted-foreground">Saldo: {formatCurrency(card.balance)} / Límite: {formatCurrency(card.limit ?? 0)}</p>
-                        ) : (
-                            <p className="text-sm text-muted-foreground">Saldo: {formatCurrency(card.balance)}</p>
-                        )}
+                {cards.map((card) => {
+                  const cardData = expensesByCard[card.id] || { total: 0 };
+                  const finalBalance = card.type === 'debit' 
+                    ? card.balance - cardData.total 
+                    : card.balance + cardData.total;
+
+                  return (
+                    <div key={card.id} className="flex items-center justify-between p-3 rounded-md border bg-card">
+                      <div className="flex items-center gap-3">
+                        <Landmark className="h-6 w-6 text-muted-foreground" />
+                        <div className="flex-1">
+                          <p className="font-bold text-base">{card.name}</p>
+                          <div className="text-sm text-muted-foreground">
+                            {card.type === 'credit' ? (
+                                <span>Límite: {formatCurrency(card.limit ?? 0)}</span>
+                            ) : (
+                                <span>Saldo Inicial: {formatCurrency(card.balance)}</span>
+                            )}
+                            <span className="mx-2">|</span>
+                            <span>Gastos: <span className="font-medium text-destructive">{formatCurrency(cardData.total)}</span></span>
+                          </div>
+                          <p className="font-semibold text-md mt-1">
+                            {card.type === 'credit' ? 'Nuevo Saldo: ' : 'Queda: '} 
+                            <span className={finalBalance >= 0 ? 'text-primary' : 'text-destructive'}>
+                              {formatCurrency(finalBalance)}
+                            </span>
+                          </p>
+                        </div>
                       </div>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon"><MoreVertical className="h-4 w-4" /></Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent>
+                          <DropdownMenuItem onClick={() => setCards(cards.filter(c => c.id !== card.id))} className="text-destructive">
+                            <Trash2 className="mr-2 h-4 w-4" /> Eliminar
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
-                    <Button variant="ghost" size="icon" onClick={() => setCards(cards.filter(c => c.id !== card.id))}>
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               <Form {...cardForm}>
-                <form onSubmit={cardForm.handleSubmit(onAddCard)} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2 items-start">
+                <form onSubmit={cardForm.handleSubmit(onAddCard)} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2 items-start pt-4 border-t">
                   <FormField control={cardForm.control} name="name" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Nombre" {...field} /></FormControl><FormMessage /></FormItem> )} />
                   <FormField control={cardForm.control} name="type" render={({ field }) => ( 
                     <FormItem>
@@ -223,7 +264,7 @@ export default function Dashboard() {
                         <FormField control={cardForm.control} name="dueDate" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Corte MM/AA" {...field} /></FormControl><FormMessage /></FormItem> )} />
                     </>
                    )}
-                  <FormField control={cardForm.control} name="balance" render={({ field }) => ( <FormItem><FormControl><Input type="number" placeholder="Saldo" {...field} /></FormControl><FormMessage /></FormItem> )} />
+                  <FormField control={cardForm.control} name="balance" render={({ field }) => ( <FormItem><FormControl><Input type="number" placeholder="Saldo Inicial" {...field} /></FormControl><FormMessage /></FormItem> )} />
                   <Button type="submit" className="w-full sm:col-span-2 md:col-span-1"><Plus className="mr-2 h-4 w-4" /> Añadir</Button>
                 </form>
               </Form>
@@ -249,7 +290,7 @@ export default function Dashboard() {
                       <div>
                         <p className="font-medium">{expense.category}</p>
                         <p className="text-sm text-muted-foreground">
-                            {formatCurrency(expense.amount)}
+                            {formatCurrency(expense.amount)} en {cards.find(c => c.id === expense.cardId)?.name}
                             {expense.paymentDate && (
                                 <span className="ml-2 inline-flex items-center gap-1 text-xs">
                                     <CalendarDays className="h-3 w-3" /> {expense.paymentDate}
@@ -265,11 +306,25 @@ export default function Dashboard() {
                 ))}
               </div>
               <Form {...expenseForm}>
-                <form onSubmit={expenseForm.handleSubmit(onAddExpense)} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-start">
+                <form onSubmit={expenseForm.handleSubmit(onAddExpense)} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2 items-start pt-4 border-t">
                   <FormField control={expenseForm.control} name="category" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Categoría" {...field} /></FormControl><FormMessage /></FormItem> )} />
                   <FormField control={expenseForm.control} name="amount" render={({ field }) => ( <FormItem><FormControl><Input type="number" placeholder="Monto" {...field} /></FormControl><FormMessage /></FormItem> )} />
-                  <FormField control={expenseForm.control} name="paymentDate" render={({ field }) => ( <FormItem><FormControl><Input placeholder="Fecha Pago (DD/MM)" {...field} /></FormControl><FormMessage /></FormItem> )} />
-                  <Button type="submit" className="sm:col-span-3"><Plus className="mr-2 h-4 w-4" /> Añadir Gasto</Button>
+                  <FormField control={expenseForm.control} name="cardId" render={({ field }) => ( 
+                    <FormItem>
+                        <Select onValueChange={field.onChange} defaultValue={field.value}>
+                            <FormControl>
+                                <SelectTrigger><SelectValue placeholder="Asignar a tarjeta" /></SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                                {cards.map(card => (
+                                    <SelectItem key={card.id} value={card.id}>{card.name}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <FormMessage />
+                    </FormItem> 
+                  )} />
+                  <Button type="submit" className="w-full"><Plus className="mr-2 h-4 w-4" /> Añadir Gasto</Button>
                 </form>
               </Form>
             </CardContent>

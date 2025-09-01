@@ -65,6 +65,7 @@ const expenseCategories = ["Suscripción", "Supermercado", "Transporte", "Celula
 
 const expenseSchema = z.object({
   category: z.string().min(1, "La categoría es requerida."),
+  description: z.string().min(1, "La descripción es requerida."),
   amount: z.coerce.number().min(0.01, "El monto debe ser mayor a cero."),
   paymentDate: z.date({
     required_error: "La fecha de pago es requerida.",
@@ -105,7 +106,7 @@ export default function Dashboard() {
 
   const expenseForm = useForm<z.infer<typeof expenseSchema>>({
     resolver: zodResolver(expenseSchema),
-    defaultValues: { category: "", amount: 0, cardId: "", fortnight: 'first'},
+    defaultValues: { category: "", description: "", amount: 0, cardId: "", fortnight: 'first'},
   });
 
   useEffect(() => {
@@ -414,7 +415,7 @@ export default function Dashboard() {
                     <div className="flex items-center gap-3">
                        {getCategoryIcon(expense.category)}
                       <div>
-                        <p className="font-medium">{expense.category}</p>
+                        <p className="font-medium">{expense.description} <span className="text-muted-foreground text-xs">({expense.category})</span></p>
                         <p className="text-sm text-muted-foreground">
                             {formatCurrency(expense.amount)} en {cards.find(c => c.id === expense.cardId)?.name}
                             <span className="ml-2 inline-flex items-center gap-1 text-xs">
@@ -430,7 +431,8 @@ export default function Dashboard() {
                 ))}
               </div>
               <Form {...expenseForm}>
-                <form onSubmit={expenseForm.handleSubmit(onAddExpense)} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3 items-start pt-4 border-t">
+                <form onSubmit={expenseForm.handleSubmit(onAddExpense)} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 items-start pt-4 border-t">
+                  <FormField control={expenseForm.control} name="description" render={({ field }) => ( <FormItem className="lg:col-span-2"><FormControl><Input placeholder="Descripción del gasto" {...field} /></FormControl><FormMessage /></FormItem> )} />
                   <FormField
                     control={expenseForm.control}
                     name="category"
@@ -478,9 +480,6 @@ export default function Dashboard() {
                               mode="single"
                               selected={field.value}
                               onSelect={field.onChange}
-                              disabled={(date) =>
-                                date < new Date("1900-01-01")
-                              }
                               initialFocus
                             />
                           </PopoverContent>
@@ -524,7 +523,7 @@ export default function Dashboard() {
                       </FormItem>
                     )}
                   />
-                  <Button type="submit" className="w-full md:col-span-2 lg:col-span-5"><Plus className="mr-2 h-4 w-4" /> Añadir Gasto</Button>
+                  <Button type="submit" className="w-full md:col-span-3 lg:col-span-6"><Plus className="mr-2 h-4 w-4" /> Añadir Gasto</Button>
                 </form>
               </Form>
             </CardContent>
@@ -598,3 +597,5 @@ export default function Dashboard() {
     </div>
   );
 }
+
+    

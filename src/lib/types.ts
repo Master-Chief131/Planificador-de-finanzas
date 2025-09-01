@@ -12,8 +12,11 @@ export interface Card {
 export interface Expense {
   id:string;
   category: string;
+  description: string;
   amount: number;
   paymentDate: Date;
   cardId: string;
   fortnight: 'first' | 'second';
 }
+
+    

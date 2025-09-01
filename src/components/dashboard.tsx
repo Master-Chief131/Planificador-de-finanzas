@@ -5,6 +5,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { analyzeAndRecommendCardPayments, AnalyzeAndRecommendCardPaymentsOutput } from "@/ai/flows/analyze-and-recommend-card-payments";
+import { recommendExtraExpenseDate } from "@/ai/flows/recommend-extra-expense-date";
+import type { RecommendExtraExpenseDateOutput } from "@/ai/schemas";
 import type { Card, Expense, CardType } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card as UICard, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -35,6 +37,8 @@ import {
   Phone,
   Wifi,
   HandCoins,
+  HelpCircle,
+  MessageSquareHeart,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -74,6 +78,11 @@ const expenseSchema = z.object({
   recurrence: z.enum(['unique', 'bi-weekly', 'monthly']),
 });
 
+const extraExpenseSchema = z.object({
+  description: z.string().min(1, "La descripción es requerida."),
+  amount: z.coerce.number().min(0.01, "El monto debe ser mayor a cero."),
+});
+
 const getCategoryIcon = (category: string) => {
   const lowerCategory = category.toLowerCase();
   if (lowerCategory.includes("suscrip")) return <Repeat className="h-4 w-4 text-muted-foreground" />;
@@ -99,6 +108,9 @@ export default function Dashboard() {
   const [planningFortnight, setPlanningFortnight] = useState<'first' | 'second'>('first');
   const [transferAmount, setTransferAmount] = useState(0);
 
+  const [isExtraExpenseLoading, setIsExtraExpenseLoading] = useState(false);
+  const [extraExpenseRecommendation, setExtraExpenseRecommendation] = useState<RecommendExtraExpenseDateOutput | null>(null);
+
   const cardForm = useForm<z.infer<typeof cardSchema>>({
     resolver: zodResolver(cardSchema),
     defaultValues: { name: "", type: "credit", limit: 0, dueDate: "", balance: 0 },
@@ -107,6 +119,11 @@ export default function Dashboard() {
   const expenseForm = useForm<z.infer<typeof expenseSchema>>({
     resolver: zodResolver(expenseSchema),
     defaultValues: { category: "", description: "", amount: 0, cardId: "", recurrence: 'unique' },
+  });
+
+  const extraExpenseForm = useForm<z.infer<typeof extraExpenseSchema>>({
+    resolver: zodResolver(extraExpenseSchema),
+    defaultValues: { description: "", amount: 0 },
   });
 
   useEffect(() => {
@@ -134,6 +151,10 @@ export default function Dashboard() {
   const getExpensesForFortnight = (fortnight: 'first' | 'second') => {
     return expenses.filter(e => {
       if (e.recurrence === 'bi-weekly') return true;
+      if (e.recurrence === 'monthly' || e.recurrence === 'unique') {
+        const expenseFortnight = e.paymentDate.getDate() <= 15 ? 'first' : 'second';
+        return expenseFortnight === fortnight;
+      }
       return e.fortnight === fortnight;
     });
   };
@@ -142,15 +163,17 @@ export default function Dashboard() {
   
   const totalExpensesFirstFortnight = useMemo(() => getExpensesForFortnight('first').reduce((total, exp) => total + exp.amount, 0), [expenses]);
   const totalExpensesSecondFortnight = useMemo(() => getExpensesForFortnight('second').reduce((total, exp) => total + exp.amount, 0), [expenses]);
+  
   const totalMonthlyExpenses = useMemo(() => {
     const uniqueExpenses = new Set<string>();
     return expenses.reduce((total, exp) => {
-      if (exp.recurrence === 'bi-weekly' && !uniqueExpenses.has(exp.id + '_bw')) {
-        uniqueExpenses.add(exp.id + '_bw');
+      const uniqueId = exp.description + exp.amount;
+      if (exp.recurrence === 'bi-weekly' && !uniqueExpenses.has(uniqueId + '_bw')) {
+        uniqueExpenses.add(uniqueId + '_bw');
         return total + exp.amount * 2;
       }
-      if (!uniqueExpenses.has(exp.id)) {
-        uniqueExpenses.add(exp.id);
+      if ((exp.recurrence === 'monthly' || exp.recurrence === 'unique') && !uniqueExpenses.has(uniqueId)) {
+        uniqueExpenses.add(uniqueId);
         return total + exp.amount;
       }
       return total;
@@ -219,14 +242,15 @@ export default function Dashboard() {
       const creditCardsForAnalysis = cards.filter(c => c.type === 'credit').map(cc => {
         const cardExpensesTotal = expenses.filter(e => {
             if (e.cardId !== cc.id) return false;
-            if (e.recurrence === 'bi-weekly') return true;
             return true; 
         }).reduce((sum, exp) => {
             if (exp.recurrence === 'bi-weekly') return sum + exp.amount * 2;
             return sum + exp.amount;
         }, 0);
         return {
-          ...cc,
+          name: cc.name,
+          limit: cc.limit!,
+          dueDate: cc.dueDate!,
           balance: cc.balance + cardExpensesTotal
         }
       });
@@ -244,6 +268,44 @@ export default function Dashboard() {
       });
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleExtraExpenseAnalysis = async (values: z.infer<typeof extraExpenseSchema>) => {
+    if (income <= 0) {
+      toast({ variant: "destructive", title: "Error", description: "Por favor, ingresa un ingreso quincenal válido." });
+      return;
+    }
+
+    setIsExtraExpenseLoading(true);
+    setExtraExpenseRecommendation(null);
+    try {
+      const inputForAnalysis = {
+        income,
+        cards: cards.map(c => ({ name: c.name, type: c.type, balance: c.balance, limit: c.limit })),
+        expenses: expenses.map(e => ({
+          category: e.category,
+          amount: e.amount,
+          paymentDate: e.paymentDate.toISOString(),
+          recurrence: e.recurrence
+        })),
+        extraExpense: {
+          description: values.description,
+          amount: values.amount,
+        },
+        currentDate: new Date().toISOString(),
+      };
+      const result = await recommendExtraExpenseDate(inputForAnalysis);
+      setExtraExpenseRecommendation(result);
+    } catch (error) {
+      console.error(error);
+      toast({
+        variant: "destructive",
+        title: "Error en la Consulta",
+        description: "No se pudo generar la recomendación. Inténtalo de nuevo.",
+      });
+    } finally {
+      setIsExtraExpenseLoading(false);
     }
   };
   
@@ -315,7 +377,7 @@ export default function Dashboard() {
                     const totalCardExpenses = expenses
                       .filter(e => e.cardId === card.id)
                       .reduce((sum, exp) => {
-                        if (exp.recurrence === 'bi-weekly') return sum + exp.amount * 2;
+                         if (exp.recurrence === 'bi-weekly') return sum + exp.amount * 2;
                         return sum + exp.amount;
                       }, 0);
                     finalBalance = card.balance + totalCardExpenses;
@@ -419,6 +481,7 @@ export default function Dashboard() {
                     <CardTitle className="flex items-center gap-2"><Wallet /> Gastos de la Quincena</CardTitle>
                     <RadioGroup
                         defaultValue="first"
+                        value={planningFortnight}
                         onValueChange={(value: 'first' | 'second') => setPlanningFortnight(value)}
                         className="flex items-center gap-4 mt-2"
                     >
@@ -452,7 +515,7 @@ export default function Dashboard() {
                                 <CalendarDays className="h-3 w-3" /> {format(expense.paymentDate, "dd/MM/yyyy")}
                             </span>
                              <span className="ml-2 text-xs font-semibold">
-                                ({expense.recurrence === 'bi-weekly' ? 'Quincenal' : 'Mensual/Único'})
+                                ({expense.recurrence === 'bi-weekly' ? 'Quincenal' : (expense.recurrence === 'monthly' ? 'Mensual' : 'Único')})
                             </span>
                         </p>
                       </div>
@@ -608,7 +671,7 @@ export default function Dashboard() {
                 <UICard className="bg-accent/20 border-accent">
                   <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                     <CardTitle className="text-lg font-bold text-accent-foreground flex items-center gap-2"><PiggyBank /> Disponible</CardTitle>
-                  </CardHeader>
+                  </Header>
                   <CardContent>
                     <div className="text-4xl font-bold text-accent-foreground">
                       {formatCurrency(recommendations.availableForSpending)}
@@ -622,6 +685,61 @@ export default function Dashboard() {
                {!isLoading && !recommendations && (
                 <div className="text-center text-muted-foreground py-10">
                   <p>Haz clic en "Generar Plan" para ver tus recomendaciones personalizadas para esta quincena.</p>
+                </div>
+              )}
+            </CardContent>
+          </UICard>
+          <UICard>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2"><HelpCircle/>Consulta de Gasto Extra</CardTitle>
+              <CardDescription>Pregúntale a la IA cuál es el mejor momento para un gasto no planificado.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Form {...extraExpenseForm}>
+                <form onSubmit={extraExpenseForm.handleSubmit(handleExtraExpenseAnalysis)} className="space-y-4">
+                  <FormField
+                    control={extraExpenseForm.control}
+                    name="description"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Descripción del Gasto</FormLabel>
+                        <FormControl>
+                          <Input placeholder="Ej: Zapatillas nuevas" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={extraExpenseForm.control}
+                    name="amount"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Monto</FormLabel>
+                        <FormControl>
+                          <Input type="number" placeholder="120.00" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <Button type="submit" disabled={isExtraExpenseLoading} className="w-full">
+                    {isExtraExpenseLoading ? <LoaderCircle className="mr-2 h-5 w-5 animate-spin" /> : <Sparkles className="mr-2 h-5 w-5" />}
+                    Obtener Recomendación
+                  </Button>
+                </form>
+              </Form>
+              {isExtraExpenseLoading && (
+                  <div className="space-y-2 mt-4">
+                      <Skeleton className="h-8 w-full" />
+                      <Skeleton className="h-12 w-full" />
+                  </div>
+              )}
+              {extraExpenseRecommendation && (
+                <div className="mt-4 p-4 rounded-lg bg-primary/10 border border-primary/20">
+                  <p className="font-bold text-primary flex items-center gap-2"><MessageSquareHeart/> Recomendación IA</p>
+                  <p className="font-semibold text-lg mt-2">Realizar compra: {extraExpenseRecommendation.recommendedDate}</p>
+                  <p className="text-sm text-muted-foreground mt-1">{extraExpenseRecommendation.reason}</p>
                 </div>
               )}
             </CardContent>

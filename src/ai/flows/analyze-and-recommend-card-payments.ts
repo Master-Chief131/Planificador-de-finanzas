@@ -11,7 +11,7 @@ import {ai} from '@/ai/genkit';
 import {z} from 'genkit';
 
 const AnalyzeAndRecommendCardPaymentsInputSchema = z.object({
-  income: z.number().describe('The user\'s bi-weekly income.'),
+  income: z.number().describe("The user's bi-weekly income."),
   cards: z.array(
     z.object({
       name: z.string().describe('The name of the card (e.g., Banco General, Punto Pago, Credito).'),
@@ -19,13 +19,13 @@ const AnalyzeAndRecommendCardPaymentsInputSchema = z.object({
       dueDate: z.string().describe('The due date of the card (e.g., MM/DD).'),
       balance: z.number().describe('The current balance of the card.'),
     })
-  ).describe('An array of the user\'s registered cards with their limits, due dates and balances.'),
+  ).describe("An array of the user's registered credit cards with their limits, due dates and balances."),
   expenses: z.array(
     z.object({
-      category: z.string().describe('The category of the expense (e.g., subscriptions, supermarket, transport).'),
+      category: z.string().describe('The category of the expense (e.g., Suscripción, Supermercado, Transporte, Celular, Wifi, Préstamo).'),
       amount: z.number().describe('The amount spent in that category.'),
     })
-  ).describe('An array of the user\'s expenses in various categories.'),
+  ).describe("An array of the user's expenses for the current fortnight in various categories."),
 });
 export type AnalyzeAndRecommendCardPaymentsInput = z.infer<typeof AnalyzeAndRecommendCardPaymentsInputSchema>;
 
@@ -49,17 +49,29 @@ const prompt = ai.definePrompt({
   name: 'analyzeAndRecommendCardPaymentsPrompt',
   input: {schema: AnalyzeAndRecommendCardPaymentsInputSchema},
   output: {schema: AnalyzeAndRecommendCardPaymentsOutputSchema},
-  prompt: `You are a personal finance advisor. Analyze the user's cards, expenses, and income, and provide a recommendation on how much money to transfer to each card to optimize payments and avoid interest.
+  prompt: `You are a personal finance advisor from Panama. Analyze the user's credit cards, their expenses for the fortnight, and their bi-weekly income. Provide a recommendation on how much money to transfer to each credit card to optimize payments and avoid interest. Your recommendations must be in Spanish.
 
-  Consider the card limits, due dates, current balances, and spending categories.
+  The main goal is to cover the current balance of credit cards, considering the new expenses of the fortnight. Prioritize cards that are closer to their limit or have a higher balance.
 
-  Income: {{income}}
-  Cards: {{#each cards}}{{@index}}: Name: {{this.name}}, Limit: {{this.limit}}, Due Date: {{this.dueDate}}, Balance: {{this.balance}}{{/each}}
-  Expenses: {{#each expenses}}{{@index}}: Category: {{this.category}}, Amount: {{this.amount}}{{/each}}
+  User's financial data:
+  - Bi-weekly Income: {{income}}
+  - Credit Cards:
+  {{#each cards}}
+    - Name: {{this.name}}
+      Limit: {{this.limit}}
+      Due Date: {{this.dueDate}}
+      Current Balance (including this fortnight's expenses): {{this.balance}}
+  {{/each}}
+  - Expenses for this Fortnight:
+  {{#each expenses}}
+    - Category: {{this.category}}, Amount: {{this.amount}}
+  {{/each}}
 
-  Provide a recommendation for each card, including the card name, the recommended transfer amount, and the reason for the recommendation.
-  Also, calculate and provide the amount of money available for personal spending or savings after considering the card payments.
+  Based on this, provide:
+  1. A list of recommendations for how much to pay on each credit card. The reason should be concise and clear (e.g., "Para cubrir el saldo y evitar intereses.").
+  2. The final amount of money available for personal spending or savings after all recommended card payments are made from the bi-weekly income.
 
+  Do not invent expenses or cards. Only use the data provided.
   {{output}}
 `,
 });

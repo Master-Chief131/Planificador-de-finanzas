@@ -13,7 +13,7 @@ export interface Expense {
   id:string;
   category: string;
   amount: number;
-  paymentDate?: string; // Optional, for subscriptions
+  paymentDate: Date;
   cardId: string;
   fortnight: 'first' | 'second';
 }
